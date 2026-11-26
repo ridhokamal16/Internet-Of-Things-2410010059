@@ -1,0 +1,240 @@
+[
+    {
+        "id": "tab_iot_2410010059",
+        "type": "tab",
+        "label": "Dashboard Suhu & Relay",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "node_mqtt_in_suhu",
+        "type": "mqtt in",
+        "z": "tab_iot_2410010059",
+        "name": "Terima Suhu",
+        "topic": "iot/2410010059/sensor/suhu",
+        "qos": "0",
+        "datatype": "auto-detect",
+        "broker": "mqtt_broker_public",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 150,
+        "y": 120,
+        "wires": [
+            [
+                "node_fn_parse_suhu"
+            ]
+        ]
+    },
+    {
+        "id": "node_fn_parse_suhu",
+        "type": "function",
+        "z": "tab_iot_2410010059",
+        "name": "Format Angka Suhu",
+        "func": "let val = parseFloat(msg.payload);\nif (isNaN(val)) return null;\nmsg.payload = Number(val.toFixed(2));\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 360,
+        "y": 120,
+        "wires": [
+            [
+                "node_ui_gauge_suhu"
+            ]
+        ]
+    },
+    {
+        "id": "node_mqtt_out_relay",
+        "type": "mqtt out",
+        "z": "tab_iot_2410010059",
+        "name": "Kirim Perintah Relay",
+        "topic": "iot/2410010059/aktuator/relay",
+        "qos": "0",
+        "retain": "",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "mqtt_broker_public",
+        "x": 430,
+        "y": 240,
+        "wires": []
+    },
+    {
+        "id": "node_mqtt_out_pwm",
+        "type": "mqtt out",
+        "z": "tab_iot_2410010059",
+        "name": "Kirim Nilai PWM",
+        "topic": "iot/2410010059/aktuator/pwm",
+        "qos": "0",
+        "retain": "",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "mqtt_broker_public",
+        "x": 430,
+        "y": 340,
+        "wires": []
+    },
+    {
+        "id": "node_ui_switch_relay",
+        "type": "ui_switch",
+        "z": "tab_iot_2410010059",
+        "name": "Switch Relay",
+        "label": "Kontrol Relay (GPIO 26)",
+        "tooltip": "",
+        "group": "ui_group_kontrol",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "passthru": true,
+        "decouple": "false",
+        "topic": "iot/2410010059/aktuator/relay",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "ON",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "OFF",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 160,
+        "y": 240,
+        "wires": [
+            [
+                "node_mqtt_out_relay"
+            ]
+        ]
+    },
+    {
+        "id": "node_ui_slider_pwm",
+        "type": "ui_slider",
+        "z": "tab_iot_2410010059",
+        "name": "Slider PWM",
+        "label": "PWM LED (GPIO 2)",
+        "tooltip": "",
+        "group": "ui_group_kontrol",
+        "order": 2,
+        "width": 0,
+        "height": 0,
+        "passthru": true,
+        "outs": "end",
+        "topic": "iot/2410010059/aktuator/pwm",
+        "topicType": "str",
+        "min": 0,
+        "max": 255,
+        "step": 1,
+        "className": "",
+        "x": 160,
+        "y": 340,
+        "wires": [
+            [
+                "node_mqtt_out_pwm"
+            ]
+        ]
+    },
+    {
+        "id": "node_ui_gauge_suhu",
+        "type": "ui_gauge",
+        "z": "tab_iot_2410010059",
+        "name": "Gauge Suhu",
+        "group": "ui_group_monitoring",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "gtype": "gage",
+        "title": "Suhu Ruangan",
+        "label": "°C",
+        "format": "{{value}}",
+        "min": 0,
+        "max": 60,
+        "colors": [
+            "#00b500",
+            "#e6e600",
+            "#ca3838"
+        ],
+        "seg1": 28,
+        "seg2": 35,
+        "diff": false,
+        "className": "",
+        "x": 570,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "mqtt_broker_public",
+        "type": "mqtt-broker",
+        "name": "HiveMQ Public",
+        "broker": "broker.hivemq.com",
+        "port": "1883",
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "ui_group_kontrol",
+        "type": "ui_group",
+        "name": "Kontrol Aktuator",
+        "tab": "ui_tab_iot",
+        "order": 2,
+        "disp": true,
+        "width": "6",
+        "collapse": false
+    },
+    {
+        "id": "ui_group_monitoring",
+        "type": "ui_group",
+        "name": "Monitoring Suhu",
+        "tab": "ui_tab_iot",
+        "order": 1,
+        "disp": true,
+        "width": "6",
+        "collapse": false
+    },
+    {
+        "id": "ui_tab_iot",
+        "type": "ui_tab",
+        "name": "Kontrol IoT",
+        "icon": "dashboard",
+        "order": 1,
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "b03171ea1029f892",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-dashboard": "3.6.6"
+        }
+    }
+]
