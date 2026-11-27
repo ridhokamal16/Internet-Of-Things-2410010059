@@ -1,0 +1,936 @@
+# Ino code[
+  {
+    "id": "tab_praktik9_iot",
+    "type": "tab",
+    "label": "Tugas Praktek 9 - REST API & WS",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "sqlite_db_iot",
+    "type": "sqlitedb",
+    "db": "telemetry_praktik9.sqlite",
+    "mode": "RWC"
+  },
+  {
+    "id": "ws_out_telemetry",
+    "type": "websocket-out",
+    "path": "/ws/telemetry",
+    "wholemsg": "false"
+  },
+  {
+    "id": "inject_init_db",
+    "type": "inject",
+    "z": "tab_praktik9_iot",
+    "name": "Init Tabel SQLite",
+    "props": [],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 0.2,
+    "topic": "",
+    "x": 160,
+    "y": 80,
+    "wires": [
+      [
+        "fn_init_sql"
+      ]
+    ]
+  },
+  {
+    "id": "fn_init_sql",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "SQL Create Tables",
+    "func": "msg.topic = `\nCREATE TABLE IF NOT EXISTS telemetry (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    device_id TEXT NOT NULL,\n    temperature REAL NOT NULL,\n    humidity REAL NOT NULL,\n    alert INTEGER DEFAULT 0,\n    created_at DATETIME DEFAULT (datetime('now', 'localtime'))\n);\nCREATE TABLE IF NOT EXISTS threshold_config (\n    id INTEGER PRIMARY KEY CHECK (id = 1),\n    max_temp REAL NOT NULL DEFAULT 30.0,\n    updated_at DATETIME DEFAULT (datetime('now', 'localtime'))\n);\nINSERT OR IGNORE INTO threshold_config (id, max_temp) VALUES (1, 30.0);\n`;\nreturn msg;",
+    "outputs": 1,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 80,
+    "wires": [
+      [
+        "sqlite_init"
+      ]
+    ]
+  },
+  {
+    "id": "sqlite_init",
+    "type": "sqlite",
+    "z": "tab_praktik9_iot",
+    "mydb": "sqlite_db_iot",
+    "sqlquery": "msg.topic",
+    "sql": "",
+    "name": "SQLite Init",
+    "x": 580,
+    "y": 80,
+    "wires": [
+      [
+        "debug_init"
+      ]
+    ]
+  },
+  {
+    "id": "debug_init",
+    "type": "debug",
+    "z": "tab_praktik9_iot",
+    "name": "DB Ready",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "full",
+    "x": 760,
+    "y": 80,
+    "wires": []
+  },
+  {
+    "id": "http_in_post_telemetry",
+    "type": "http in",
+    "z": "tab_praktik9_iot",
+    "name": "POST /api/telemetry",
+    "url": "/api/telemetry",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 200,
+    "wires": [
+      [
+        "fn_auth_and_parse"
+      ]
+    ]
+  },
+  {
+    "id": "fn_auth_and_parse",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Cek X-API-Key & Validasi JSON",
+    "func": "const expectedKey = env.get(\"IOT_API_KEY\") || \"rahasia-iot-123\";\nconst apiKey = msg.req.headers[\"x-api-key\"];\n\nif (!apiKey || apiKey !== expectedKey) {\n    msg.statusCode = 401;\n    msg.payload = {\n        status: \"error\",\n        message: \"Unauthorized: Header X-API-Key tidak valid atau kosong\"\n    };\n    return [null, msg];\n}\n\nlet body = msg.payload;\nif (typeof body === \"string\") {\n    try {\n        body = JSON.parse(body);\n    } catch (e) {\n        msg.statusCode = 400;\n        msg.payload = { status: \"error\", message: \"Invalid JSON payload\" };\n        return [null, msg];\n    }\n}\n\nconst temp = Number(body.temperature);\nconst hum = Number(body.humidity);\nconst deviceId = String(body.device_id || \"esp32-unknown\");\n\nif (Number.isNaN(temp) || Number.isNaN(hum)) {\n    msg.statusCode = 400;\n    msg.payload = {\n        status: \"error\",\n        message: \"Field temperature dan humidity wajib berupa angka\"\n    };\n    return [null, msg];\n}\n\nmsg.telemetryData = {\n    device_id: deviceId,\n    temperature: temp,\n    humidity: hum\n};\n\nmsg.topic = \"SELECT max_temp FROM threshold_config WHERE id = 1\";\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 410,
+    "y": 200,
+    "wires": [
+      [
+        "sqlite_get_threshold"
+      ],
+      [
+        "http_res_telemetry"
+      ]
+    ]
+  },
+  {
+    "id": "sqlite_get_threshold",
+    "type": "sqlite",
+    "z": "tab_praktik9_iot",
+    "mydb": "sqlite_db_iot",
+    "sqlquery": "msg.topic",
+    "sql": "",
+    "name": "Ambil Threshold",
+    "x": 640,
+    "y": 190,
+    "wires": [
+      [
+        "fn_eval_and_build_insert"
+      ]
+    ]
+  },
+  {
+    "id": "fn_eval_and_build_insert",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Evaluasi Batas & Buat SQL Insert",
+    "func": "const threshold = (Array.isArray(msg.payload) && msg.payload.length > 0)\n    ? Number(msg.payload[0].max_temp)\n    : 30.0;\n\nconst { device_id, temperature, humidity } = msg.telemetryData;\nconst isOver = temperature > threshold ? 1 : 0;\n\nmsg.evalResult = {\n    device_id,\n    temperature,\n    humidity,\n    threshold,\n    isOver,\n    timestamp: new Date().toISOString()\n};\n\nmsg.topic = \"INSERT INTO telemetry (device_id, temperature, humidity, alert) VALUES (?, ?, ?, ?)\";\nmsg.params = [device_id, temperature, humidity, isOver];\nreturn msg;",
+    "outputs": 1,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 860,
+    "y": 190,
+    "wires": [
+      [
+        "sqlite_insert_telemetry"
+      ]
+    ]
+  },
+  {
+    "id": "sqlite_insert_telemetry",
+    "type": "sqlite",
+    "z": "tab_praktik9_iot",
+    "mydb": "sqlite_db_iot",
+    "sqlquery": "msg.topic",
+    "sql": "",
+    "name": "Simpan ke SQLite",
+    "x": 1070,
+    "y": 190,
+    "wires": [
+      [
+        "fn_broadcast_and_alert"
+      ]
+    ]
+  },
+  {
+    "id": "fn_broadcast_and_alert",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Siapkan WebSocket & Notifikasi",
+    "func": "const data = msg.evalResult;\nconst alertTriggered = data.isOver === 1;\nconst notifMessage = alertTriggered\n    ? `PERINGATAN! Suhu ${data.temperature}°C melewati batas ${data.threshold}°C (${data.device_id})`\n    : null;\n\nconst wsMsg = {\n    payload: JSON.stringify({\n        type: \"telemetry\",\n        device_id: data.device_id,\n        temperature: data.temperature,\n        humidity: data.humidity,\n        threshold: data.threshold,\n        alert: alertTriggered,\n        message: notifMessage,\n        timestamp: data.timestamp\n    })\n};\n\nconst httpRes = {\n    ...msg,\n    statusCode: 201,\n    payload: {\n        status: \"ok\",\n        data: {\n            device_id: data.device_id,\n            temperature: data.temperature,\n            humidity: data.humidity,\n            threshold: data.threshold,\n            alert: alertTriggered,\n            notification: notifMessage\n        }\n    }\n};\n\nconst alertMsg = alertTriggered ? {\n    payload: {\n        event: \"TEMPERATURE_THRESHOLD_EXCEEDED\",\n        message: notifMessage,\n        temperature: data.temperature,\n        threshold: data.threshold,\n        device_id: data.device_id,\n        timestamp: data.timestamp\n    }\n} : null;\n\nreturn [httpRes, wsMsg, alertMsg];",
+    "outputs": 3,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 850,
+    "y": 300,
+    "wires": [
+      [
+        "http_res_telemetry"
+      ],
+      [
+        "ws_out_telemetry"
+      ],
+      [
+        "debug_alert_notif"
+      ]
+    ]
+  },
+  {
+    "id": "http_res_telemetry",
+    "type": "http response",
+    "z": "tab_praktik9_iot",
+    "name": "HTTP Response",
+    "statusCode": "",
+    "headers": {},
+    "x": 1110,
+    "y": 270,
+    "wires": []
+  },
+  {
+    "id": "debug_alert_notif",
+    "type": "debug",
+    "z": "tab_praktik9_iot",
+    "name": "Notifikasi Suhu Melewati Batas",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": true,
+    "complete": "payload.message",
+    "targetType": "msg",
+    "x": 1130,
+    "y": 340,
+    "wires": []
+  },
+  {
+    "id": "http_in_put_threshold",
+    "type": "http in",
+    "z": "tab_praktik9_iot",
+    "name": "PUT /api/threshold",
+    "url": "/api/threshold",
+    "method": "put",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 440,
+    "wires": [
+      [
+        "fn_validate_threshold"
+      ]
+    ]
+  },
+  {
+    "id": "fn_validate_threshold",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Cek API Key & Validasi Threshold",
+    "func": "const expectedKey = env.get(\"IOT_API_KEY\") || \"rahasia-iot-123\";\nconst apiKey = msg.req.headers[\"x-api-key\"];\n\nif (!apiKey || apiKey !== expectedKey) {\n    msg.statusCode = 401;\n    msg.payload = { status: \"error\", message: \"Unauthorized: X-API-Key tidak valid\" };\n    return [null, msg];\n}\n\nlet body = msg.payload;\nif (typeof body === \"string\") {\n    try { body = JSON.parse(body); } catch (e) { body = {}; }\n}\n\nconst maxTemp = Number(body.max_temp ?? body.threshold);\nif (Number.isNaN(maxTemp)) {\n    msg.statusCode = 400;\n    msg.payload = { status: \"error\", message: \"Kirimkan JSON {\"max_temp\": 32.5}\" };\n    return [null, msg];\n}\n\nmsg.newThreshold = maxTemp;\nmsg.topic = \"UPDATE threshold_config SET max_temp = ?, updated_at = datetime('now', 'localtime') WHERE id = 1\";\nmsg.params = [maxTemp];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 410,
+    "y": 440,
+    "wires": [
+      [
+        "sqlite_update_threshold"
+      ],
+      [
+        "http_res_threshold"
+      ]
+    ]
+  },
+  {
+    "id": "sqlite_update_threshold",
+    "type": "sqlite",
+    "z": "tab_praktik9_iot",
+    "mydb": "sqlite_db_iot",
+    "sqlquery": "msg.topic",
+    "sql": "",
+    "name": "Update Threshold SQLite",
+    "x": 660,
+    "y": 430,
+    "wires": [
+      [
+        "fn_threshold_updated"
+      ]
+    ]
+  },
+  {
+    "id": "fn_threshold_updated",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Respon & Broadcast Threshold",
+    "func": "const wsMsg = {\n    payload: JSON.stringify({\n        type: \"threshold_updated\",\n        threshold: msg.newThreshold,\n        timestamp: new Date().toISOString()\n    })\n};\n\nconst resMsg = {\n    ...msg,\n    statusCode: 200,\n    payload: {\n        status: \"ok\",\n        message: \"Batas suhu berhasil diperbarui\",\n        max_temp: msg.newThreshold\n    }\n};\n\nreturn [resMsg, wsMsg];",
+    "outputs": 2,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 890,
+    "y": 430,
+    "wires": [
+      [
+        "http_res_threshold",
+        "ws_out_telemetry"
+      ],
+      [
+        "ws_out_telemetry"
+      ]
+    ]
+  },
+  {
+    "id": "http_res_threshold",
+    "type": "http response",
+    "z": "tab_praktik9_iot",
+    "name": "HTTP Response Threshold",
+    "statusCode": "",
+    "headers": {},
+    "x": 1120,
+    "y": 430,
+    "wires": []
+  },
+  {
+    "id": "http_in_get_history",
+    "type": "http in",
+    "z": "tab_praktik9_iot",
+    "name": "GET /api/telemetry",
+    "url": "/api/telemetry",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 550,
+    "wires": [
+      [
+        "fn_query_history"
+      ]
+    ]
+  },
+  {
+    "id": "fn_query_history",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Query History & Threshold",
+    "func": "const limit = Math.min(Math.max(Number(msg.req.query.limit) || 30, 1), 200);\nmsg.limitVal = limit;\nmsg.topic = `SELECT id, device_id, temperature, humidity, alert, created_at FROM telemetry ORDER BY id DESC LIMIT ${limit}`; \nreturn msg;",
+    "outputs": 1,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 400,
+    "y": 550,
+    "wires": [
+      [
+        "sqlite_get_history"
+      ]
+    ]
+  },
+  {
+    "id": "sqlite_get_history",
+    "type": "sqlite",
+    "z": "tab_praktik9_iot",
+    "mydb": "sqlite_db_iot",
+    "sqlquery": "msg.topic",
+    "sql": "",
+    "name": "Select History",
+    "x": 620,
+    "y": 550,
+    "wires": [
+      [
+        "fn_format_history"
+      ]
+    ]
+  },
+  {
+    "id": "fn_format_history",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "Balikkan Urutan & Respon",
+    "func": "const rows = Array.isArray(msg.payload) ? [...msg.payload].reverse() : [];\nmsg.statusCode = 200;\nmsg.payload = {\n    status: \"ok\",\n    count: rows.length,\n    data: rows\n};\nreturn msg;",
+    "outputs": 1,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 840,
+    "y": 550,
+    "wires": [
+      [
+        "http_res_history"
+      ]
+    ]
+  },
+  {
+    "id": "http_res_history",
+    "type": "http response",
+    "z": "tab_praktik9_iot",
+    "name": "HTTP Response History",
+    "statusCode": "",
+    "headers": {},
+    "x": 1060,
+    "y": 550,
+    "wires": []
+  },
+  {
+    "id": "http_in_dashboard_chart",
+    "type": "http in",
+    "z": "tab_praktik9_iot",
+    "name": "GET /dashboard-chart",
+    "url": "/dashboard-chart",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 170,
+    "y": 660,
+    "wires": [
+      [
+        "fn_render_chart_html"
+      ]
+    ]
+  },
+  {
+    "id": "fn_render_chart_html",
+    "type": "function",
+    "z": "tab_praktik9_iot",
+    "name": "HTML Chart.js + WebSocket",
+    "func": "msg.headers = { \"Content-Type\": \"text/html; charset=utf-8\" };\nmsg.payload = `<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>IoT Telemetry Chart.js & WebSocket</title>\n  <script src=\"https://cdn.jsdelivr.net/npm/chart.js\"></script>\n  <style>\n    body { font-family: Arial, sans-serif; margin: 24px; background: #f4f6f9; color: #222; }\n    .card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); max-width: 960px; margin: auto; }\n    .meta { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }\n    .badge { padding: 8px 14px; border-radius: 6px; background: #eef2ff; font-weight: bold; }\n    .alert-box { display: none; padding: 12px 16px; border-radius: 6px; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; margin-bottom: 16px; font-weight: bold; }\n    .ctrl { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }\n    input { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }\n    button { padding: 8px 14px; border: none; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }\n  </style>\n</head>\n<body>\n  <div class=\"card\">\n    <h2>Monitoring Suhu & Kelembapan Real-Time (Chart.js + WebSocket)</h2>\n    <div class=\"meta\">\n      <div class=\"badge\" id=\"wsStatus\">WS: Menghubungkan...</div>\n      <div class=\"badge\" id=\"latestTemp\">Suhu: - °C</div>\n      <div class=\"badge\" id=\"latestHum\">Kelembapan: - %</div>\n      <div class=\"badge\" id=\"latestThresh\">Batas Suhu: 30.0 °C</div>\n    </div>\n    <div class=\"alert-box\" id=\"alertBox\"></div>\n    <div class=\"ctrl\">\n      <input type=\"number\" step=\"0.1\" id=\"inputThreshold\" placeholder=\"Batas suhu baru (°C)\" />\n      <input type=\"text\" id=\"inputApiKey\" value=\"rahasia-iot-123\" placeholder=\"X-API-Key\" />\n      <button onclick=\"updateThreshold()\">Set Batas Suhu (PUT)</button>\n    </div>\n    <canvas id=\"telemetryChart\" height=\"110\"></canvas>\n  </div>\n\n  <script>\n    const ctx = document.getElementById('telemetryChart').getContext('2d');\n    const chart = new Chart(ctx, {\n      type: 'line',\n      data: {\n        labels: [],\n        datasets: [\n          { label: 'Suhu (°C)', data: [], borderColor: '#ef4444', backgroundColor: 'rgba(239,68,68,0.12)', tension: 0.25 },\n          { label: 'Kelembapan (%)', data: [], borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.12)', tension: 0.25 }\n        ]\n      },\n      options: {\n        animation: false,\n        responsive: true,\n        scales: { y: { beginAtZero: false } }\n      }\n    });\n\n    function pushPoint(label, temp, hum) {\n      chart.data.labels.push(label);\n      chart.data.datasets[0].data.push(temp);\n      chart.data.datasets[1].data.push(hum);\n      if (chart.data.labels.length > 30) {\n        chart.data.labels.shift();\n        chart.data.datasets[0].data.shift();\n        chart.data.datasets[1].data.shift();\n      }\n      chart.update();\n    }\n\n    fetch('/api/telemetry?limit=20')\n      .then(r => r.json())\n      .then(res => {\n        if (res.data) {\n          res.data.forEach(row => {\n            const lbl = new Date(row.created_at).toLocaleTimeString();\n            pushPoint(lbl, row.temperature, row.humidity);\n          });\n        }\n      });\n\n    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';\n    const ws = new WebSocket(proto + '//' + location.host + '/ws/telemetry');\n    const wsStatus = document.getElementById('wsStatus');\n    const alertBox = document.getElementById('alertBox');\n\n    ws.onopen = () => { wsStatus.textContent = 'WS: Terhubung (Real-Time)'; };\n    ws.onclose = () => { wsStatus.textContent = 'WS: Terputus'; };\n    ws.onmessage = (ev) => {\n      const msg = JSON.parse(ev.data);\n      if (msg.type === 'telemetry') {\n        const lbl = new Date(msg.timestamp).toLocaleTimeString();\n        pushPoint(lbl, msg.temperature, msg.humidity);\n        document.getElementById('latestTemp').textContent = 'Suhu: ' + msg.temperature + ' °C';\n        document.getElementById('latestHum').textContent = 'Kelembapan: ' + msg.humidity + ' %';\n        document.getElementById('latestThresh').textContent = 'Batas Suhu: ' + msg.threshold + ' °C';\n        if (msg.alert && msg.message) {\n          alertBox.style.display = 'block';\n          alertBox.textContent = msg.message;\n        } else {\n          alertBox.style.display = 'none';\n        }\n      } else if (msg.type === 'threshold_updated') {\n        document.getElementById('latestThresh').textContent = 'Batas Suhu: ' + msg.threshold + ' °C';\n      }\n    };\n\n    async function updateThreshold() {\n      const val = parseFloat(document.getElementById('inputThreshold').value);\n      const key = document.getElementById('inputApiKey').value;\n      if (Number.isNaN(val)) return alert('Masukkan angka batas suhu yang valid');\n      const res = await fetch('/api/threshold', {\n        method: 'PUT',\n        headers: {\n          'Content-Type': 'application/json',\n          'X-API-Key': key\n        },\n        body: JSON.stringify({ max_temp: val })\n      });\n      const data = await res.json();\n      alert(data.message || JSON.stringify(data));\n    }\n  </script>\n</body>\n</html>`;\nreturn msg;",
+    "outputs": 1,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 410,
+    "y": 660,
+    "wires": [
+      [
+        "http_res_chart"
+      ]
+    ]
+  },
+  {
+    "id": "http_res_chart",
+    "type": "http response",
+    "z": "tab_praktik9_iot",
+    "name": "HTTP Response Chart",
+    "statusCode": "",
+    "headers": {},
+    "x": 650,
+    "y": 660,
+    "wires": []
+  }
+]
+
+Node red
+[
+    {
+        "id": "tab_praktik9_iot_v2",
+        "type": "tab",
+        "label": "Tugas Praktek 9 - REST API & WS",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "inject_init_db_v2",
+        "type": "inject",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Init Tabel SQLite",
+        "props": [],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 0.2,
+        "topic": "",
+        "x": 160,
+        "y": 80,
+        "wires": [
+            [
+                "fn_init_sql_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_init_sql_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "SQL Create Tables",
+        "func": "msg.topic = `\nCREATE TABLE IF NOT EXISTS telemetry (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    device_id TEXT NOT NULL,\n    temperature REAL NOT NULL,\n    humidity REAL NOT NULL,\n    alert INTEGER DEFAULT 0,\n    created_at DATETIME DEFAULT (datetime('now', 'localtime'))\n);\nCREATE TABLE IF NOT EXISTS threshold_config (\n    id INTEGER PRIMARY KEY CHECK (id = 1),\n    max_temp REAL NOT NULL DEFAULT 30.0,\n    updated_at DATETIME DEFAULT (datetime('now', 'localtime'))\n);\nINSERT OR IGNORE INTO threshold_config (id, max_temp) VALUES (1, 30.0);\n`;\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 80,
+        "wires": [
+            [
+                "sqlite_init_v2"
+            ]
+        ]
+    },
+    {
+        "id": "sqlite_init_v2",
+        "type": "sqlite",
+        "z": "tab_praktik9_iot_v2",
+        "mydb": "sqlite_db_iot_v2",
+        "sqlquery": "msg.topic",
+        "sql": "",
+        "name": "SQLite Init",
+        "x": 580,
+        "y": 80,
+        "wires": [
+            [
+                "debug_init_v2"
+            ]
+        ]
+    },
+    {
+        "id": "debug_init_v2",
+        "type": "debug",
+        "z": "tab_praktik9_iot_v2",
+        "name": "DB Ready",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "x": 760,
+        "y": 80,
+        "wires": []
+    },
+    {
+        "id": "http_in_post_telemetry_v2",
+        "type": "http in",
+        "z": "tab_praktik9_iot_v2",
+        "name": "POST /api/telemetry",
+        "url": "/api/telemetry",
+        "method": "post",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 160,
+        "y": 200,
+        "wires": [
+            [
+                "fn_auth_and_parse_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_auth_and_parse_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Cek X-API-Key & Validasi JSON",
+        "func": "const expectedKey = env.get(\"IOT_API_KEY\") || \"rahasia-iot-123\";\nconst apiKey = msg.req.headers[\"x-api-key\"];\n\nif (!apiKey || apiKey !== expectedKey) {\n    msg.statusCode = 401;\n    msg.payload = {\n        status: \"error\",\n        message: \"Unauthorized: Header X-API-Key tidak valid atau kosong\"\n    };\n    return [null, msg];\n}\n\nlet body = msg.payload;\nif (typeof body === \"string\") {\n    try {\n        body = JSON.parse(body);\n    } catch (e) {\n        msg.statusCode = 400;\n        msg.payload = { status: \"error\", message: \"Invalid JSON payload\" };\n        return [null, msg];\n    }\n}\n\nconst temp = Number(body.temperature);\nconst hum = Number(body.humidity);\nconst deviceId = String(body.device_id || \"esp32-unknown\");\n\nif (Number.isNaN(temp) || Number.isNaN(hum)) {\n    msg.statusCode = 400;\n    msg.payload = {\n        status: \"error\",\n        message: \"Field temperature dan humidity wajib berupa angka\"\n    };\n    return [null, msg];\n}\n\nmsg.telemetryData = {\n    device_id: deviceId,\n    temperature: temp,\n    humidity: hum\n};\n\nmsg.topic = \"SELECT max_temp FROM threshold_config WHERE id = 1\";\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 200,
+        "wires": [
+            [
+                "sqlite_get_threshold_v2"
+            ],
+            [
+                "http_res_telemetry_v2"
+            ]
+        ]
+    },
+    {
+        "id": "sqlite_get_threshold_v2",
+        "type": "sqlite",
+        "z": "tab_praktik9_iot_v2",
+        "mydb": "sqlite_db_iot_v2",
+        "sqlquery": "msg.topic",
+        "sql": "",
+        "name": "Ambil Threshold",
+        "x": 640,
+        "y": 190,
+        "wires": [
+            [
+                "fn_eval_and_build_insert_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_eval_and_build_insert_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Evaluasi Batas & Buat SQL Insert",
+        "func": "const threshold = (Array.isArray(msg.payload) && msg.payload.length > 0)\n    ? Number(msg.payload[0].max_temp)\n    : 30.0;\n\nconst { device_id, temperature, humidity } = msg.telemetryData;\nconst isOver = temperature > threshold ? 1 : 0;\n\nmsg.evalResult = {\n    device_id,\n    temperature,\n    humidity,\n    threshold,\n    isOver,\n    timestamp: new Date().toISOString()\n};\n\nmsg.topic = \"INSERT INTO telemetry (device_id, temperature, humidity, alert) VALUES (?, ?, ?, ?)\";\nmsg.params = [device_id, temperature, humidity, isOver];\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 860,
+        "y": 190,
+        "wires": [
+            [
+                "sqlite_insert_telemetry_v2"
+            ]
+        ]
+    },
+    {
+        "id": "sqlite_insert_telemetry_v2",
+        "type": "sqlite",
+        "z": "tab_praktik9_iot_v2",
+        "mydb": "sqlite_db_iot_v2",
+        "sqlquery": "msg.topic",
+        "sql": "",
+        "name": "Simpan ke SQLite",
+        "x": 1070,
+        "y": 190,
+        "wires": [
+            [
+                "fn_broadcast_and_alert_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_broadcast_and_alert_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Siapkan WebSocket & Notifikasi",
+        "func": "const data = msg.evalResult;\nconst alertTriggered = data.isOver === 1;\nconst notifMessage = alertTriggered\n    ? `PERINGATAN! Suhu ${data.temperature}°C melewati batas ${data.threshold}°C (${data.device_id})`\n    : null;\n\nconst wsMsg = {\n    payload: JSON.stringify({\n        type: \"telemetry\",\n        device_id: data.device_id,\n        temperature: data.temperature,\n        humidity: data.humidity,\n        threshold: data.threshold,\n        alert: alertTriggered,\n        message: notifMessage,\n        timestamp: data.timestamp\n    })\n};\n\nconst httpRes = {\n    ...msg,\n    statusCode: 201,\n    payload: {\n        status: \"ok\",\n        data: {\n            device_id: data.device_id,\n            temperature: data.temperature,\n            humidity: data.humidity,\n            threshold: data.threshold,\n            alert: alertTriggered,\n            notification: notifMessage\n        }\n    }\n};\n\nconst alertMsg = alertTriggered ? {\n    payload: {\n        event: \"TEMPERATURE_THRESHOLD_EXCEEDED\",\n        message: notifMessage,\n        temperature: data.temperature,\n        threshold: data.threshold,\n        device_id: data.device_id,\n        timestamp: data.timestamp\n    }\n} : null;\n\nreturn [httpRes, wsMsg, alertMsg];",
+        "outputs": 3,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 850,
+        "y": 300,
+        "wires": [
+            [
+                "http_res_telemetry_v2"
+            ],
+            [
+                "ws_out_telemetry_v2"
+            ],
+            [
+                "debug_alert_notif_v2"
+            ]
+        ]
+    },
+    {
+        "id": "http_res_telemetry_v2",
+        "type": "http response",
+        "z": "tab_praktik9_iot_v2",
+        "name": "HTTP Response",
+        "statusCode": "",
+        "headers": {},
+        "x": 1110,
+        "y": 270,
+        "wires": []
+    },
+    {
+        "id": "ws_out_telemetry_v2",
+        "type": "websocket out",
+        "z": "tab_praktik9_iot_v2",
+        "name": "WS Out /ws/telemetry",
+        "server": "ws_listener_telemetry",
+        "client": "",
+        "x": 1120,
+        "y": 310,
+        "wires": []
+    },
+    {
+        "id": "debug_alert_notif_v2",
+        "type": "debug",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Notifikasi Suhu Melewati Batas",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": true,
+        "complete": "payload.message",
+        "targetType": "msg",
+        "x": 1130,
+        "y": 355,
+        "wires": []
+    },
+    {
+        "id": "http_in_put_threshold_v2",
+        "type": "http in",
+        "z": "tab_praktik9_iot_v2",
+        "name": "PUT /api/threshold",
+        "url": "/api/threshold",
+        "method": "put",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 160,
+        "y": 440,
+        "wires": [
+            [
+                "fn_validate_threshold_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_validate_threshold_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Cek API Key & Validasi Threshold",
+        "func": "const expectedKey = env.get(\"IOT_API_KEY\") || \"rahasia-iot-123\";\nconst apiKey = msg.req.headers[\"x-api-key\"];\n\nif (!apiKey || apiKey !== expectedKey) {\n    msg.statusCode = 401;\n    msg.payload = { status: \"error\", message: \"Unauthorized: X-API-Key tidak valid\" };\n    return [null, msg];\n}\n\nlet body = msg.payload;\nif (typeof body === \"string\") {\n    try { body = JSON.parse(body); } catch (e) { body = {}; }\n}\n\nconst maxTemp = Number(body.max_temp ?? body.threshold);\nif (Number.isNaN(maxTemp)) {\n    msg.statusCode = 400;\n    msg.payload = { status: \"error\", message: \"Kirimkan JSON {\\\"max_temp\\\": 32.5}\" };\n    return [null, msg];\n}\n\nmsg.newThreshold = maxTemp;\nmsg.topic = \"UPDATE threshold_config SET max_temp = ?, updated_at = datetime('now', 'localtime') WHERE id = 1\";\nmsg.params = [maxTemp];\nreturn [msg, null];",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 440,
+        "wires": [
+            [
+                "sqlite_update_threshold_v2"
+            ],
+            [
+                "http_res_threshold_v2"
+            ]
+        ]
+    },
+    {
+        "id": "sqlite_update_threshold_v2",
+        "type": "sqlite",
+        "z": "tab_praktik9_iot_v2",
+        "mydb": "sqlite_db_iot_v2",
+        "sqlquery": "msg.topic",
+        "sql": "",
+        "name": "Update Threshold SQLite",
+        "x": 660,
+        "y": 430,
+        "wires": [
+            [
+                "fn_threshold_updated_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_threshold_updated_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Respon & Broadcast Threshold",
+        "func": "const wsMsg = {\n    payload: JSON.stringify({\n        type: \"threshold_updated\",\n        threshold: msg.newThreshold,\n        timestamp: new Date().toISOString()\n    })\n};\n\nconst resMsg = {\n    ...msg,\n    statusCode: 200,\n    payload: {\n        status: \"ok\",\n        message: \"Batas suhu berhasil diperbarui\",\n        max_temp: msg.newThreshold\n    }\n};\n\nreturn [resMsg, wsMsg];",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 890,
+        "y": 430,
+        "wires": [
+            [
+                "http_res_threshold_v2"
+            ],
+            [
+                "ws_out_telemetry_v2"
+            ]
+        ]
+    },
+    {
+        "id": "http_res_threshold_v2",
+        "type": "http response",
+        "z": "tab_praktik9_iot_v2",
+        "name": "HTTP Response Threshold",
+        "statusCode": "",
+        "headers": {},
+        "x": 1120,
+        "y": 430,
+        "wires": []
+    },
+    {
+        "id": "http_in_get_history_v2",
+        "type": "http in",
+        "z": "tab_praktik9_iot_v2",
+        "name": "GET /api/telemetry",
+        "url": "/api/telemetry",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 160,
+        "y": 550,
+        "wires": [
+            [
+                "fn_query_history_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_query_history_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Query History & Threshold",
+        "func": "const limit = Math.min(Math.max(Number(msg.req.query.limit) || 30, 1), 200);\nmsg.limitVal = limit;\nmsg.topic = `SELECT id, device_id, temperature, humidity, alert, created_at FROM telemetry ORDER BY id DESC LIMIT ${limit}`; \nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 400,
+        "y": 550,
+        "wires": [
+            [
+                "sqlite_get_history_v2"
+            ]
+        ]
+    },
+    {
+        "id": "sqlite_get_history_v2",
+        "type": "sqlite",
+        "z": "tab_praktik9_iot_v2",
+        "mydb": "sqlite_db_iot_v2",
+        "sqlquery": "msg.topic",
+        "sql": "",
+        "name": "Select History",
+        "x": 620,
+        "y": 550,
+        "wires": [
+            [
+                "fn_format_history_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_format_history_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "Balikkan Urutan & Respon",
+        "func": "const rows = Array.isArray(msg.payload) ? [...msg.payload].reverse() : [];\nmsg.statusCode = 200;\nmsg.payload = {\n    status: \"ok\",\n    count: rows.length,\n    data: rows\n};\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 840,
+        "y": 550,
+        "wires": [
+            [
+                "http_res_history_v2"
+            ]
+        ]
+    },
+    {
+        "id": "http_res_history_v2",
+        "type": "http response",
+        "z": "tab_praktik9_iot_v2",
+        "name": "HTTP Response History",
+        "statusCode": "",
+        "headers": {},
+        "x": 1060,
+        "y": 550,
+        "wires": []
+    },
+    {
+        "id": "http_in_dashboard_chart_v2",
+        "type": "http in",
+        "z": "tab_praktik9_iot_v2",
+        "name": "GET /dashboard-chart",
+        "url": "/dashboard-chart",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 170,
+        "y": 660,
+        "wires": [
+            [
+                "fn_render_chart_html_v2"
+            ]
+        ]
+    },
+    {
+        "id": "fn_render_chart_html_v2",
+        "type": "function",
+        "z": "tab_praktik9_iot_v2",
+        "name": "HTML Chart.js + WebSocket",
+        "func": "msg.headers = { \"Content-Type\": \"text/html; charset=utf-8\" };\nmsg.payload = `<!DOCTYPE html>\n<html lang=\"id\">\n<head>\n  <meta charset=\"UTF-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>IoT Telemetry Chart.js & WebSocket</title>\n  <script src=\"https://cdn.jsdelivr.net/npm/chart.js\"></script>\n  <style>\n    body { font-family: Arial, sans-serif; margin: 24px; background: #f4f6f9; color: #222; }\n    .card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); max-width: 960px; margin: auto; }\n    .meta { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }\n    .badge { padding: 8px 14px; border-radius: 6px; background: #eef2ff; font-weight: bold; }\n    .alert-box { display: none; padding: 12px 16px; border-radius: 6px; background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; margin-bottom: 16px; font-weight: bold; }\n    .ctrl { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }\n    input { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; }\n    button { padding: 8px 14px; border: none; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; }\n  </style>\n</head>\n<body>\n  <div class=\"card\">\n    <h2>Monitoring Suhu & Kelembapan Real-Time (Chart.js + WebSocket)</h2>\n    <div class=\"meta\">\n      <div class=\"badge\" id=\"wsStatus\">WS: Menghubungkan...</div>\n      <div class=\"badge\" id=\"latestTemp\">Suhu: - °C</div>\n      <div class=\"badge\" id=\"latestHum\">Kelembapan: - %</div>\n      <div class=\"badge\" id=\"latestThresh\">Batas Suhu: 30.0 °C</div>\n    </div>\n    <div class=\"alert-box\" id=\"alertBox\"></div>\n    <div class=\"ctrl\">\n      <input type=\"number\" step=\"0.1\" id=\"inputThreshold\" placeholder=\"Batas suhu baru (°C)\" />\n      <input type=\"text\" id=\"inputApiKey\" value=\"rahasia-iot-123\" placeholder=\"X-API-Key\" />\n      <button onclick=\"updateThreshold()\">Set Batas Suhu (PUT)</button>\n    </div>\n    <canvas id=\"telemetryChart\" height=\"110\"></canvas>\n  </div>\n\n  <script>\n    const ctx = document.getElementById('telemetryChart').getContext('2d');\n    const chart = new Chart(ctx, {\n      type: 'line',\n      data: {\n        labels: [],\n        datasets: [\n          { label: 'Suhu (°C)', data: [], borderColor: '#ef4444', backgroundColor: 'rgba(239,68,68,0.12)', tension: 0.25 },\n          { label: 'Kelembapan (%)', data: [], borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.12)', tension: 0.25 }\n        ]\n      },\n      options: {\n        animation: false,\n        responsive: true,\n        scales: { y: { beginAtZero: false } }\n      }\n    });\n\n    function pushPoint(label, temp, hum) {\n      chart.data.labels.push(label);\n      chart.data.datasets[0].data.push(temp);\n      chart.data.datasets[1].data.push(hum);\n      if (chart.data.labels.length > 30) {\n        chart.data.labels.shift();\n        chart.data.datasets[0].data.shift();\n        chart.data.datasets[1].data.shift();\n      }\n      chart.update();\n    }\n\n    fetch('/api/telemetry?limit=20')\n      .then(r => r.json())\n      .then(res => {\n        if (res.data) {\n          res.data.forEach(row => {\n            const lbl = new Date(row.created_at).toLocaleTimeString();\n            pushPoint(lbl, row.temperature, row.humidity);\n          });\n        }\n      });\n\n    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';\n    const ws = new WebSocket(proto + '//' + location.host + '/ws/telemetry');\n    const wsStatus = document.getElementById('wsStatus');\n    const alertBox = document.getElementById('alertBox');\n\n    ws.onopen = () => { wsStatus.textContent = 'WS: Terhubung (Real-Time)'; };\n    ws.onclose = () => { wsStatus.textContent = 'WS: Terputus'; };\n    ws.onmessage = (ev) => {\n      const msg = JSON.parse(ev.data);\n      if (msg.type === 'telemetry') {\n        const lbl = new Date(msg.timestamp).toLocaleTimeString();\n        pushPoint(lbl, msg.temperature, msg.humidity);\n        document.getElementById('latestTemp').textContent = 'Suhu: ' + msg.temperature + ' °C';\n        document.getElementById('latestHum').textContent = 'Kelembapan: ' + msg.humidity + ' %';\n        document.getElementById('latestThresh').textContent = 'Batas Suhu: ' + msg.threshold + ' °C';\n        if (msg.alert && msg.message) {\n          alertBox.style.display = 'block';\n          alertBox.textContent = msg.message;\n        } else {\n          alertBox.style.display = 'none';\n        }\n      } else if (msg.type === 'threshold_updated') {\n        document.getElementById('latestThresh').textContent = 'Batas Suhu: ' + msg.threshold + ' °C';\n      }\n    };\n\n    async function updateThreshold() {\n      const val = parseFloat(document.getElementById('inputThreshold').value);\n      const key = document.getElementById('inputApiKey').value;\n      if (Number.isNaN(val)) return alert('Masukkan angka batas suhu yang valid');\n      const res = await fetch('/api/threshold', {\n        method: 'PUT',\n        headers: {\n          'Content-Type': 'application/json',\n          'X-API-Key': key\n        },\n        body: JSON.stringify({ max_temp: val })\n      });\n      const data = await res.json();\n      alert(data.message || JSON.stringify(data));\n    }\n  </script>\n</body>\n</html>`;\nreturn msg;",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 410,
+        "y": 660,
+        "wires": [
+            [
+                "http_res_chart_v2"
+            ]
+        ]
+    },
+    {
+        "id": "http_res_chart_v2",
+        "type": "http response",
+        "z": "tab_praktik9_iot_v2",
+        "name": "HTTP Response Chart",
+        "statusCode": "",
+        "headers": {},
+        "x": 650,
+        "y": 660,
+        "wires": []
+    },
+    {
+        "id": "sqlite_db_iot_v2",
+        "type": "sqlitedb",
+        "db": "telemetry_praktik9.sqlite",
+        "mode": "RWC"
+    },
+    {
+        "id": "ws_listener_telemetry",
+        "type": "websocket-listener",
+        "path": "/ws/telemetry",
+        "wholemsg": "false"
+    },
+    {
+        "id": "6eb9a0a7d76771eb",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-node-sqlite": "2.0.1"
+        }
+    }
+]
